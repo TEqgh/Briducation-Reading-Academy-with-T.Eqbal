@@ -1,0 +1,187 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Reading Academy</title>
+<style>
+:root{--navy:#0b2559;--blue:#1d5fd1;--sky:#e8f1fd;--line:#c9dbf5}
+*{box-sizing:border-box}body{margin:0;font:16px/1.6 "Segoe UI",Tahoma,sans-serif;background:var(--sky);color:#14213d}
+header{background:var(--navy);color:#fff;padding:12px 16px;border-bottom:5px solid var(--blue)}header h1{font:700 1.4rem Georgia,serif;margin:0}header small{color:#bcd4ff}
+nav{display:flex;gap:6px;overflow-x:auto;padding:8px 12px;background:#fff;position:sticky;top:0}
+main{max-width:760px;margin:auto;padding:12px}
+section{background:#fff;border:1px solid var(--line);border-radius:10px;padding:14px;margin-bottom:12px}
+h2,h3{color:var(--navy);margin:4px 0 8px;font-family:Georgia,serif}
+button,input,select,textarea{font:inherit;border-radius:8px;border:1px solid var(--line);padding:9px 12px}
+input,select,textarea{width:100%;margin:4px 0;background:#fff;color:#14213d}textarea{min-height:90px}
+button{background:var(--blue);color:#fff;border:0;cursor:pointer;margin:3px 0;white-space:nowrap}button.alt{background:var(--sky);color:var(--navy);border:1px solid var(--line)}button.bad{background:#a82a2a}button:disabled{opacity:.4}
+.row{display:flex;justify-content:space-between;gap:8px;align-items:center;flex-wrap:wrap;padding:9px 0;border-bottom:1px solid var(--line)}
+.passage{font:1.2rem/1.9 Georgia,serif;direction:ltr;text-align:left;white-space:pre-wrap}.ar{direction:rtl;text-align:right;white-space:pre-wrap;background:var(--sky);padding:12px;border-radius:8px}
+.stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));gap:8px}.stats div{background:var(--sky);padding:10px;border-radius:8px}.stats b{display:block;font-size:1.6rem;color:var(--navy)}
+audio{width:100%}pre{white-space:pre-wrap;font:inherit;margin:0}
+</style></head><body>
+<header><h1>READING ACADEMY</h1><small>English Reading &amp; Pronunciation Learning Platform</small></header>
+<nav id="nav"></nav><main id="app">Loading…</main>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.49.4/dist/umd/supabase.js"></script>
+<script src="config.js"></script>
+<script>
+let U,db,me,lang=localStorage.getItem('lang')||'en',view=['home'],D={};
+const $=id=>document.getElementById(id),V=id=>$(id).value.trim();
+const t=(e,a)=>lang=='ar'?a:e;
+const h=s=>String(s??'').replace(/[&<>"']/g,c=>'&#'+c.charCodeAt(0)+';');
+const B=(label,code,cls='')=>`<button class="${cls}" onclick="${code}">${label}</button>`;
+const S=(x,body)=>`<section><h2>${x}</h2>${body}</section>`;
+const I=(id,label,val='',type='text')=>`<label>${label}<input id="${id}" type="${type}" value="${h(val)}"></label>`;
+const A=(id,label,val='')=>`<label>${label}<textarea id="${id}" dir="auto">${h(val)}</textarea></label>`;
+const O=(list,cur)=>list.map(x=>`<option ${x==cur?'selected':''}>${h(x)}</option>`).join('');
+async function q(p){const r=await p;if(r.error){alert(r.error.message);throw r.error}return r.data}
+const go=(...v)=>{stopVoice();dropRec();view=v;render()};
+const levels=()=>[...new Set(['A1','A2','B1','B2','C1',...(D.lessons||[]).map(l=>l.level)])];
+const teacher=()=>me?.role=='teacher';
+
+async function load(){
+ const {data:{user}}=await db.auth.getUser();me=null;D={};
+ if(!user)return;
+ me=await q(db.from('profiles').select('*').eq('id',user.id).single());
+ const names=['profiles','lessons','assignments','attempts',...(teacher()?['notes','codes']:[])];
+ for(const n of names){let all=[],i=0,part;do{part=await q(db.from(n).select('*').range(i,i+999));all.push(...part);i+=1000}while(part.length==1000);D[n]=all}
+}
+async function reload(){await load();render()}
+
+function render(){
+ document.documentElement.dir=lang=='ar'?'rtl':'ltr';
+ let n=B(lang=='ar'?'English':'العربية',"lang=lang=='ar'?'en':'ar';localStorage.setItem('lang',lang);render()",'alt');
+ if(me){
+  const tabs=teacher()?[['home',t('Dashboard','لوحة المعلم')],['students',t('Students','الطلاب')],['lessons',t('Lessons','الدروس')],['backup',t('Backup','النسخ الاحتياطي')]]:[['home',t('My lessons','دروسي')],['profile',t('My progress','تقدمي')]];
+  n=tabs.map(x=>B(x[1],`go('${x[0]}')`,view[0]==x[0]?'':'alt')).join('')+n+B(t('Refresh','تحديث'),'reload()','alt')+B(t('Log out','خروج'),"db.auth.signOut().then(()=>{view=['home'];reload()})",'alt');
+ }
+ $('nav').innerHTML=n;
+ let [page,id]=view,out;
+ if(!me)out=auth();
+ else if(!teacher()&&me.status!='active')out=S(t('Account not active','الحساب غير مفعّل'),t('Your account is '+me.status+'. Please wait for your teacher, then press Refresh.','حسابك ليس مفعّلًا بعد. انتظر المعلم ثم اضغط تحديث.'));
+ else if(page=='lesson')out=lessonPage(id);
+ else if(page=='review')out=reviewPage(id);
+ else if(page=='edit')out=editPage(id);
+ else if(page=='student')out=studentPage(id);
+ else if(page=='profile')out=studentPage(me.id);
+ else if(teacher())out={home:dash,students,lessons:lessonsAdmin,backup}[page]();
+ else out=S(t('My lessons','دروسي'),lessonList(mine(me.id),l=>B(t('Open','فتح'),`go('lesson','${l.id}')`)));
+ $('app').innerHTML=out;
+}
+
+const auth=()=>S(t('Log in','تسجيل الدخول'),I('le',t('Email','البريد الإلكتروني'),'','email')+I('lp',t('Password','كلمة المرور'),'','password')+B(t('Log in','دخول'),'login()'))
+ +S(t('Register as a student','تسجيل طالب جديد'),I('rn',t('Full name','الاسم الكامل'))+I('ru',t('Username','اسم المستخدم'))+I('re',t('Email','البريد الإلكتروني'),'','email')+I('rp',t('Password (8+ characters)','كلمة المرور (8 أحرف على الأقل)'),'','password')+I('rc',t('Access code (optional)','رمز الدخول (اختياري)'))+B(t('Register','تسجيل'),'register()'));
+async function login(){await q(db.auth.signInWithPassword({email:V('le'),password:$('lp').value}));await reload()}
+const signup=(client,p)=>q(client.auth.signUp({email:V(p+'e'),password:$(p+'p').value,options:{data:{full_name:V(p+'n'),username:V(p+'u'),code:p=='r'?V('rc'):''}}}));
+async function register(){if(!V('rn')||!V('ru')||$('rp').value.length<8)return alert(t('Fill in your name, username and an 8+ character password.','أكمل الاسم واسم المستخدم وكلمة مرور من 8 أحرف.'));await signup(db,'r');await reload()}
+async function createStudent(){
+ if($('cp').value.length<8)return alert('Password: 8+ characters');
+ const other=supabase.createClient(SUPABASE_URL,SUPABASE_KEY,{auth:{persistSession:false,autoRefreshToken:false,storageKey:'tmp'}});
+ const d=await signup(other,'c');await q(db.from('profiles').update({status:'active'}).eq('id',d.user.id));alert('Account created');await reload()
+}
+
+const mine=sid=>D.lessons.filter(l=>l.published&&D.assignments.some(a=>a.student_id==sid&&a.lesson_id==l.id));
+function lessonList(list,buttons){
+ if(!list.length)return t('No lessons yet.','لا توجد دروس بعد.');
+ return levels().map(v=>{const x=list.filter(l=>l.level==v).sort((a,b)=>(a.topic+a.title).localeCompare(b.topic+b.title));return x.length?`<h3>${h(v)}</h3>`+x.map(l=>{const a=!teacher()&&D.assignments.find(a=>a.lesson_id==l.id);return `<div class="row"><span dir="auto"><b>${h(l.title)}</b><br><small>${h(l.topic)} ${teacher()?(l.published?'✅':'🙈 hidden'):''} ${h(a?.note||'')}</small></span><span>${buttons(l)}</span></div>`}).join(''):''}).join('')
+}
+
+/* voices: sentence by sentence, so pause/resume also works on Android */
+let parts=[],pos=0,run=0,accent='en-GB';
+function say(text){run++;const id=run;speechSynthesis.cancel();const u=new SpeechSynthesisUtterance(text);u.lang=accent;u.rate=+($('speed')?.value||1);
+ const all=speechSynthesis.getVoices(),v=all.find(v=>v.lang.replace('_','-')==accent);if(v)u.voice=v;
+ else if(all.length&&$('vmsg'))$('vmsg').textContent=t('This phone does not list a '+accent+' voice, so the accent may differ.','لا يعرض هذا الهاتف صوتًا بهذه اللهجة، وقد تختلف اللكنة.');
+ return new Promise(ok=>{u.onend=()=>ok(id==run);u.onerror=()=>ok(false);speechSynthesis.speak(u)})}
+async function play(from){if(!window.speechSynthesis)return alert('Speech is not supported in this browser. Try Chrome.');
+ accent=$('accent').value;const l=D.lessons.find(l=>l.id==view[1]);parts=l.passage.match(/[^.!?\n]+[.!?]*/g)||[];
+ for(pos=from;pos<parts.length;pos++){if(!await say(parts[pos]))return}pos=0}
+function stopVoice(){run++;window.speechSynthesis?.cancel()}
+const word=w=>{accent=$('accent').value;say(w)};
+
+/* recording */
+let rec,blob,timer;
+function dropRec(){clearTimeout(timer);if(rec&&rec.state!='inactive'){rec.onstop=null;rec.stop();rec.stream.getTracks().forEach(x=>x.stop())}rec=blob=null}
+async function startRec(){
+ if(!window.MediaRecorder||!navigator.mediaDevices)return alert('Recording is not supported in this browser. Use Chrome.');
+ stopVoice();dropRec();let s;
+ try{s=await navigator.mediaDevices.getUserMedia({audio:true})}catch(e){return alert(t('Please allow the microphone in your browser settings.','اسمح باستخدام الميكروفون من إعدادات المتصفح.'))}
+ const chunks=[];rec=new MediaRecorder(s,{audioBitsPerSecond:32000});
+ rec.ondataavailable=e=>chunks.push(e.data);
+ rec.onstop=()=>{clearTimeout(timer);s.getTracks().forEach(x=>x.stop());blob=new Blob(chunks,{type:rec.mimeType.split(';')[0]});$('rec').innerHTML=recUI()};
+ rec.start();timer=setTimeout(()=>rec.stop(),180000);$('rec').innerHTML=recUI()
+}
+const recUI=()=>rec?.state=='recording'?'🔴 '+t('Recording (max 3 minutes)','جارٍ التسجيل (3 دقائق كحد أقصى)')+' '+B(t('Stop','إيقاف'),'rec.stop()','bad')
+ :blob?`<audio controls src="${URL.createObjectURL(blob)}"></audio>`+B(t('Submit','إرسال'),'submitRec(this)')+B(t('Record again','سجّل مجددًا'),'startRec()','alt')+B(t('Delete','حذف'),"dropRec();$('rec').innerHTML=recUI()",'bad')
+ :B(t('Start recording','ابدأ التسجيل'),'startRec()');
+async function submitRec(btn){
+ btn.disabled=true;const lid=view[1],path=`${me.id}/${Date.now()}.${blob.type.includes('mp4')?'m4a':'webm'}`;
+ try{await q(db.storage.from('recordings').upload(path,blob,{contentType:blob.type}));await q(db.from('attempts').insert({lesson_id:lid,audio_path:path}))}catch(e){btn.disabled=false;return}
+ dropRec();alert(t('Sent to your teacher.','تم الإرسال إلى المعلم.'));await reload()
+}
+
+function lessonPage(id){
+ const l=D.lessons.find(x=>x.id==id);if(!l)return S('!','Lesson not available');
+ const vocab=l.vocab.split('\n').filter(x=>x.trim()).map(x=>{const [w,p,ar,ex]=x.split('|').map(s=>(s||'').trim());return `<div class="row"><span><b dir="ltr">${h(w)}</b> <small>${h(p)}</small> <span dir="rtl">${h(ar)}</span><br><small dir="ltr">${h(ex)}</small></span><button class="alt" data-w="${h(w)}" onclick="word(this.dataset.w)">🔊</button></div>`}).join('');
+ const ex=l.exercises.split('\n').filter(x=>x.trim()).map(x=>{const [a,b]=x.split('|');return `<div dir="auto"><p>${h(a)}</p>${b?`<details><summary>${t('Show answer','أظهر الإجابة')}</summary>${h(b)}</details>`:''}</div>`}).join('');
+ return S(h(l.title),`<small>${h(l.level)}, ${h(l.topic)}</small><p class="passage">${h(l.passage)}</p><h3>الترجمة العربية</h3><div class="ar">${h(l.arabic)}</div>`)
+ +S(t('Listen','استمع'),`<select id="accent"><option value="en-GB">British English</option><option value="en-US">American English</option></select><label>${t('Speed','السرعة')} <select id="speed">${O([0.5,0.75,1,1.25],1)}</select></label>`
+  +B('▶ '+t('Play','تشغيل'),'play(0)')+' '+B('⏸ '+t('Pause','إيقاف مؤقت'),'stopVoice()','alt')+' '+B(t('Resume','متابعة'),'play(pos)','alt')+' '+B(t('Replay','إعادة'),'play(0)','alt')+`<small id="vmsg" style="display:block">${t('Voices depend on your phone and browser. Resume restarts the current sentence.','الأصوات تعتمد على هاتفك ومتصفحك. المتابعة تعيد الجملة الحالية.')}</small>`)
+ +S(t('Vocabulary','المفردات'),vocab||'—')+(ex?S(t('Exercises','تمارين'),ex):'')
+ +(teacher()?'':S(t('Record your reading','سجّل قراءتك'),`<div id="rec">${recUI()}</div>`)+S(t('My attempts','محاولاتي'),attemptList(D.attempts.filter(a=>a.lesson_id==id))));
+}
+const lessonName=id=>D.lessons.find(l=>l.id==id)?.title||t('Lesson','درس');
+const who=id=>D.profiles.find(p=>p.id==id)?.full_name||'';
+const attemptList=list=>[...list].sort((a,b)=>b.created_at.localeCompare(a.created_at)).map(a=>`<div class="row"><span>${teacher()?h(who(a.student_id))+': ':''}<b>${h(lessonName(a.lesson_id))}</b> #${a.attempt_no}<br><small>${new Date(a.created_at).toLocaleString()}, ${a.reviewed?t('Score ','الدرجة ')+(a.overall??'—'):t('awaiting review','بانتظار المراجعة')}</small></span>${B(t('Open','فتح'),`openAttempt('${a.id}')`)}</div>`).join('')||t('None yet.','لا يوجد بعد.');
+async function openAttempt(id){const a=D.attempts.find(a=>a.id==id);const r=await db.storage.from('recordings').createSignedUrl(a.audio_path,3600);U=r.data?.signedUrl;go('review',id)}
+
+const F=[['word_accuracy','Word accuracy /100','دقة الكلمات'],['pronunciation','Pronunciation /100','النطق'],['fluency','Fluency /100','الطلاقة'],['missed','Words missed (count)','الكلمات المحذوفة'],['extra','Extra words (count)','الكلمات الزائدة'],['repeated','Repeated words (count)','الكلمات المكررة']];
+const G=[['mistakes','Pronunciation mistakes','أخطاء النطق'],['difficult','Difficult words','الكلمات الصعبة'],['comments','Comments','ملاحظات'],['recommendations','How to improve','توصيات للتحسين']];
+function reviewPage(id){
+ const a=D.attempts.find(x=>x.id==id);
+ let out=`<p>${h(who(a.student_id))} | ${h(lessonName(a.lesson_id))} #${a.attempt_no}</p>${U?`<audio controls src="${h(U)}"></audio>`:'Audio not available'}`;
+ if(!teacher())return S(t('Attempt','المحاولة'),out+(a.reviewed?`<div class="stats">${[['overall','Overall','الدرجة الكلية'],...F].map(f=>`<div>${t(f[1],f[2])}<b>${a[f[0]]??'—'}</b></div>`).join('')}</div>`+G.map(g=>`<h3>${t(g[1],g[2])}</h3><pre dir="auto">${h(a[g[0]]||'—')}</pre>`).join(''):t('Your teacher has not reviewed this yet.','لم يراجع المعلم هذه المحاولة بعد.')));
+ const l=D.lessons.find(l=>l.id==a.lesson_id);
+ return S('Review',out+`<p class="passage">${h(l?.passage)}</p>`+F.map(f=>I(f[0],t(f[1],f[2]),a[f[0]]??'','number')).join('')+G.map(g=>A(g[0],t(g[1],g[2]),a[g[0]]||'')).join('')+A('note','🔒 Private note (students never see this)',D.notes.find(n=>n.attempt_id==id)?.note||'')+`<small>Overall = average of the first three scores.</small><br>`+B('Save and mark reviewed',`saveReview('${id}')`)+B('Assign extra practice',`go('student','${a.student_id}')`,'alt')+B('Delete attempt',`delAttempt('${id}')`,'bad'));
+}
+async function saveReview(id){
+ const u={reviewed:true};F.forEach(f=>u[f[0]]=V(f[0])===''?null:Math.round(+V(f[0])));G.forEach(g=>u[g[0]]=V(g[0]));
+ const s=[u.word_accuracy,u.pronunciation,u.fluency];if(s.includes(null))return alert('Enter the three /100 scores.');
+ u.overall=Math.round((s[0]+s[1]+s[2])/3);
+ await q(db.from('attempts').update(u).eq('id',id));await q(db.from('notes').upsert({attempt_id:id,note:V('note')}));alert('Saved. Overall: '+u.overall);await reload()
+}
+async function delAttempt(id){if(!confirm('Delete this attempt and its audio?'))return;await q(db.storage.from('recordings').remove([D.attempts.find(a=>a.id==id).audio_path]));await q(db.from('attempts').delete().eq('id',id));view=['home'];await reload()}
+
+const studs=()=>D.profiles.filter(p=>p.role=='student');
+function progress(sid){const les=mine(sid),at=D.attempts.filter(a=>a.student_id==sid),done=les.filter(l=>at.some(a=>a.lesson_id==l.id&&a.reviewed)).length,sc=at.filter(a=>a.overall!=null);return `${done}/${les.length} completed, ${at.length} attempts, average ${sc.length?Math.round(sc.reduce((s,a)=>s+a.overall,0)/sc.length):'—'}`}
+const sRow=p=>`<div class="row" data-s="${h((p.full_name+' '+p.username+' '+p.email).toLowerCase())}"><span><b>${h(p.full_name)}</b> <small>@${h(p.username)}, ${p.status}<br>${progress(p.id)}</small></span><span>${p.status=='pending'?B('Approve',`setS('${p.id}','status','active')`)+B('Reject',`setS('${p.id}','status','rejected')`,'bad'):''} ${B('Open',`go('student','${p.id}')`,'alt')}</span></div>`;
+async function setS(id,k,v){await q(db.from('profiles').update({[k]:v}).eq('id',id));await reload()}
+function dash(){const s=studs(),pend=s.filter(p=>p.status=='pending'),wait=D.attempts.filter(a=>!a.reviewed);
+ return S(t('Dashboard','لوحة المعلم'),`<div class="stats">${[['Total students',s.length],['Active students',s.filter(p=>p.status=='active').length],['Pending requests',pend.length],['Total lessons',D.lessons.length],['Recordings',D.attempts.length],['Awaiting review',wait.length]].map(x=>`<div>${x[0]}<b>${x[1]}</b></div>`).join('')}</div>`)
+ +S('Pending requests',pend.map(sRow).join('')||'None')+S('Awaiting review',attemptList(wait))+S('Recently reviewed',attemptList(D.attempts.filter(a=>a.reviewed).slice(-5)))+S('Student progress',s.map(sRow).join('')||'No students yet.')}
+function students(){return S('Students',`<input placeholder="Search name, username or email" oninput="document.querySelectorAll('[data-s]').forEach(e=>e.hidden=!e.dataset.s.includes(this.value.toLowerCase()))">`+(studs().map(sRow).join('').replaceAll('class="row"','class="row"')||'No students yet.'))
+ +S('Access codes',B('Generate new code','newCode()')+D.codes.map(c=>`<div class="row"><span><b>${h(c.code)}</b> ${c.used_by?'used by '+h(who(c.used_by)):'unused'}</span>${B('Delete',`delCode('${h(c.code)}')`,'bad')}</div>`).join(''))
+ +S('Create a student account',I('cn','Full name')+I('cu','Username')+I('ce','Email','','email')+I('cp','Temporary password')+B('Create account','createStudent()'))}
+async function newCode(){const c=[...crypto.getRandomValues(new Uint8Array(8))].map(n=>'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'[n%32]).join('');await q(db.from('codes').insert({code:c}));await reload()}
+async function delCode(c){await q(db.from('codes').delete().eq('code',c));await reload()}
+function studentPage(id){const p=D.profiles.find(p=>p.id==id),has=l=>D.assignments.some(a=>a.student_id==id&&a.lesson_id==l.id);
+ let out=S(h(p.full_name),`<p>@${h(p.username)}<br>${h(p.email)}<br>${t('Registered','تاريخ التسجيل')}: ${new Date(p.created_at).toLocaleDateString()}<br>${t('Level','المستوى')}: ${h(p.level)}<br>${progress(id)}</p>`
+ +(teacher()?`<select onchange="setS('${id}','level',this.value)">${O(levels(),p.level)}</select>`+['active','suspended','rejected'].map(s=>B({active:'Activate',suspended:'Suspend',rejected:'Reject'}[s],`setS('${id}','status','${s}')`,p.status==s?'':'alt')).join(' '):''));
+ if(teacher())out+=S('Assign lessons',I('an','Note for new assignments (e.g. Extra practice)')+D.lessons.map(l=>`<label class="row"><span>${h(l.level)}: ${h(l.title)}${l.published?'':' (hidden)'}</span><input type="checkbox" style="width:24px" ${has(l)?'checked':''} onchange="assign('${id}','${l.id}',this.checked)"></label>`).join(''));
+ else out+=S(t('Assigned lessons','الدروس المعيّنة'),lessonList(mine(id),l=>(D.attempts.some(a=>a.lesson_id==l.id&&a.reviewed)?'✅ ':'')+B(t('Open','فتح'),`go('lesson','${l.id}')`)));
+ return out+S(t('Recordings, scores and feedback','التسجيلات والدرجات والملاحظات'),attemptList(D.attempts.filter(a=>a.student_id==id)))}
+async function assign(s,l,on){await q(on?db.from('assignments').upsert({student_id:s,lesson_id:l,note:V('an')}):db.from('assignments').delete().match({student_id:s,lesson_id:l}));await load()}
+
+function lessonsAdmin(){return S('Lessons',B('+ Add lesson',"go('edit')")+lessonList(D.lessons,l=>B('Edit',`go('edit','${l.id}')`,'alt')+' '+B('Preview',`go('lesson','${l.id}')`,'alt')+' '+B(l.published?'Hide':'Publish',`pub('${l.id}',${!l.published})`)+' '+B('Delete',`delLesson('${l.id}')`,'bad')))}
+function editPage(id){const l=D.lessons.find(x=>x.id==id)||{level:'A1'};
+ return S(id?'Edit lesson':'New lesson',I('level','Level (type a new name to add a level)',l.level)+I('topic','Topic',l.topic)+I('title','Title',l.title)+A('passage','English passage',l.passage)+A('arabic','Arabic translation',l.arabic)+A('vocab','Vocabulary, one per line: word | part of speech | Arabic | example',l.vocab)+A('exercises','Exercises, one per line: question | answer',l.exercises)+B('Save',`saveLesson('${id||''}')`)+B('Cancel',"go('lessons')",'alt'))}
+async function saveLesson(id){const l={};['level','topic','title','passage','arabic','vocab','exercises'].forEach(k=>l[k]=V(k));if(!l.level||!l.title||!l.passage)return alert('Level, title and passage are required.');
+ await q(id?db.from('lessons').update(l).eq('id',id):db.from('lessons').insert(l));view=['lessons'];await reload()}
+async function pub(id,v){await q(db.from('lessons').update({published:v}).eq('id',id));await reload()}
+async function delLesson(id){if(D.attempts.some(a=>a.lesson_id==id))return alert('This lesson has recordings. Hide it, or delete its attempts first.');if(confirm('Delete this lesson?')){await q(db.from('lessons').delete().eq('id',id));await reload()}}
+
+const T=['profiles','lessons','assignments','attempts','notes','codes'];
+const backup=()=>S('Backup',B('Download backup','exportData()')+'<p>Saves students, lessons, assignments, scores, feedback and notes. Audio files and passwords are not included. Keep the file private.</p><label>Restore from a backup file<input type="file" accept=".json" onchange="restore(this.files[0])"></label>');
+async function exportData(){await load();const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([JSON.stringify(Object.fromEntries(T.map(n=>[n,D[n]])),null,1)],{type:'application/json'}));a.download='reading-academy-'+new Date().toISOString().slice(0,10)+'.json';a.click()}
+async function restore(f){if(!f||!confirm('Restore? Matching records will be overwritten.'))return;
+ const d=JSON.parse(await f.text()),ids=new Set(D.profiles.map(p=>p.id));
+ for(const n of T){let rows=d[n]||[];if(n=='profiles')rows=rows.filter(r=>ids.has(r.id));if(n=='assignments'||n=='attempts')rows=rows.filter(r=>ids.has(r.student_id));if(n=='notes')rows=rows.filter(r=>D.attempts.some(a=>a.id==r.attempt_id)||(d.attempts||[]).some(a=>a.id==r.attempt_id&&ids.has(a.student_id)));if(n=='codes')rows=rows.map(r=>({...r,used_by:ids.has(r.used_by)?r.used_by:null}));if(rows.length)await q(db.from(n).upsert(rows))}
+ alert('Restore complete');await reload()}
+
+if(!window.supabase||SUPABASE_URL.startsWith('PASTE'))$('app').innerHTML=S('Setup needed','Edit config.js with your Supabase Project URL and publishable key. If you already did, check your internet connection.');
+else{db=supabase.createClient(SUPABASE_URL,SUPABASE_KEY);window.speechSynthesis?.getVoices();reload().catch(e=>$('app').textContent='Could not connect: '+e.message)}
+</script></body></html>
